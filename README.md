@@ -113,6 +113,8 @@ Netlify detecta el commit y actualiza la app. Arancha verá los cambios en su pr
 - ✅ Comparador automático de precios entre supermercados
 - ✅ Exportar Excel (hojas Compras y Productos) e importar Excel (solo totales por compra)
 - ✅ Copia de seguridad completa (.json): perfiles, compras con todos sus productos y avisos. Al restaurar se fusiona sin borrar nada
+- ✅ Lista de la compra con casillas por categoría: tocar = comprado, «comprado hace poco» y «lo que más compráis» para volver a añadir con un toque
+- ✅ Al guardar un ticket, la app propone tachar de la lista lo que aparece en él (entiende abreviaturas tipo «CR.DENT», «PAPEL HIG.»)
 - ✅ Funciona offline (Service Worker)
 - ✅ Instalable como PWA en móvil y escritorio
 
@@ -121,7 +123,7 @@ Netlify detecta el commit y actualiza la app. Arancha verá los cambios en su pr
 ## 📋 Roadmap (próximas versiones)
 
 - [ ] Importar PDF / email de pedidos online
-- [ ] Lista de la compra previa
+- [ ] Lista de la compra compartida entre móviles (iPhone + Android)
 - [ ] Comparación de precios en tiempo real con supermercados
 - [ ] Notificaciones de alerta de precio
 
