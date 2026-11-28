@@ -651,7 +651,12 @@ function importBackup(ev){
   r.readAsText(f)
 }
 // ─── RESET ────────────────────────────────────────────────────────────────────
-function doReset(){showConf("🧨 Reset completo","Se borrarán TODOS los datos. No se puede deshacer.","🧨 Borrar todo",function(){[SK.p,SK.t,SK.a,SK.u].forEach(function(k){try{localStorage.removeItem(k)}catch(e){}});profiles=[];trips=[];alerts=[];selP=null;selPer="month";selSup="all";editTId=null;curItems=[];editIIdx=null;loadAll()})}
+// Reset protegido: hay que escribir BORRAR (un toque sin querer ya no borra nada)
+function doReset(){
+  var w=prompt("⚠️ Vas a borrar "+trips.length+" compras y "+profiles.length+" perfiles de este móvil. NO se puede deshacer.\n\nSi no tienes copia, cancela y pulsa antes 💾 Copia de seguridad.\n\nPara borrar escribe: BORRAR");
+  if(w===null)return;
+  if(w.trim().toUpperCase()!=="BORRAR"){alert("No se ha borrado nada.");return}
+  (function(){[SK.p,SK.t,SK.a,SK.u].forEach(function(k){try{localStorage.removeItem(k)}catch(e){}});profiles=[];trips=[];alerts=[];selP=null;selPer="month";selSup="all";editTId=null;curItems=[];editIIdx=null;loadAll()})()}
 // ─── OCR ──────────────────────────────────────────────────────────────────────
 function startOCR(){
   document.getElementById("ocrModal").classList.add("open");
