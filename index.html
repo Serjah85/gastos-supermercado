@@ -126,6 +126,17 @@
     .empty-icon{font-size:44px;margin-bottom:12px}
     .all-view-banner{background:linear-gradient(135deg,#9b59b6,#8e44ad);color:#fff;border-radius:10px;padding:12px 16px;margin-bottom:14px;font-size:13px;font-weight:700;display:flex;align-items:center;gap:10px}
     input[type="file"]{display:none}
+    /* Nube / hogar compartido */
+    .cloud{background:#fff;border-radius:12px;padding:12px 14px;margin-bottom:16px;box-shadow:0 4px 6px rgba(0,0,0,.1);font-size:13px;color:#555}
+    .cloud-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+    .cloud-row .grow{flex:1;min-width:180px}
+    .cloud b{color:#1a5276}
+    .cloud .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#27ae60;margin-right:4px}
+    .cloud .dot.off{background:#f39c12}
+    .cloud-more{margin-top:10px;padding-top:10px;border-top:1px solid #eee}
+    .cloud-inv{display:flex;gap:8px;margin-top:8px}
+    .cloud-inv input{font-size:16px;flex:1;min-width:0}
+    .gbtn{background:#fff;color:#333;border:2px solid #dadce0;padding:8px 14px;border-radius:8px;font-weight:800;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
     /* Lista de la compra */
     .shop-add{display:flex;gap:8px;margin-bottom:6px}
     .shop-add input{font-size:16px;flex:1;min-width:0}
@@ -211,6 +222,8 @@
       <div class="err" id="ppErr"></div>
     </div>
   </div>
+
+  <div id="cloudBox" class="cloud hidden"></div>
 
   <div class="dashboard">
     <div class="metric wk"><div class="metric-label">Gasto esta semana</div><div class="metric-value" id="mWeek">0.00 €</div><div class="metric-sub" id="mWeekS">0 compras</div></div>
@@ -357,6 +370,9 @@
 
 <input type="file" id="ocrFile" accept="image/*,.pdf,application/pdf" onchange="handleOCRFile(event)">
 <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script>
 var SK={p:"gs_p_v2",t:"gs_t_v2",a:"gs_a_v2",u:"gs_u_v2",l:"gs_l_v1"};
 var ALL_ID="__all__";
@@ -389,10 +405,10 @@ function norm(s){return String(s).toLowerCase().trim().normalize("NFD").replace(
 function tTotal(t){if(t.ov&&Number(t.ov)>0)return Number(t.ov);if(t.items&&t.items.length)return t.items.reduce(function(s,i){return s+Number(i.tot||0)},0);return Number(t.quick||0)}
 function isoWk(d){var dt=new Date(d);dt.setHours(0,0,0,0);dt.setDate(dt.getDate()+3-(dt.getDay()+6)%7);var w1=new Date(dt.getFullYear(),0,4);return 1+Math.round(((dt-w1)/86400000-3+(w1.getDay()+6)%7)/7)}
 function inPer(ds,p){var d=new Date(ds),now=new Date();if(p==="all")return true;if(p==="week")return d.getFullYear()===now.getFullYear()&&isoWk(d)===isoWk(now);if(p==="month")return d.getFullYear()===now.getFullYear()&&d.getMonth()===now.getMonth();if(p==="3months"){var c=new Date(now);c.setMonth(c.getMonth()-3);return d>=c}if(p==="year")return d.getFullYear()===now.getFullYear();return true}
-function saveP(){try{localStorage.setItem(SK.p,JSON.stringify(profiles))}catch(e){}}
-function saveT(){try{localStorage.setItem(SK.t,JSON.stringify(trips))}catch(e){}}
-function saveA(){try{localStorage.setItem(SK.a,JSON.stringify(alerts))}catch(e){}}
-function saveL(){try{localStorage.setItem(SK.l,JSON.stringify(shopList))}catch(e){}}
+function saveP(){try{localStorage.setItem(SK.p,JSON.stringify(profiles))}catch(e){}cloudPush("profiles")}
+function saveT(){try{localStorage.setItem(SK.t,JSON.stringify(trips))}catch(e){}cloudPush("trips")}
+function saveA(){try{localStorage.setItem(SK.a,JSON.stringify(alerts))}catch(e){}cloudPush("alerts")}
+function saveL(){try{localStorage.setItem(SK.l,JSON.stringify(shopList))}catch(e){}cloudPush("shop")}
 function saveU(){try{localStorage.setItem(SK.u,JSON.stringify({selP:selP,selPer:selPer,selSup:selSup}))}catch(e){}}
 function isAll(){return selP===ALL_ID}
 function loadAll(){
@@ -788,9 +804,208 @@ function applyShopModal(){
     if(cb.checked&&!x.done){x.done=true;x.doneAt=now}else if(!cb.checked&&x.done){x.done=false;x.doneAt=null}});
   saveL();document.getElementById("shopModal").classList.add("hidden");renderShop()
 }
+// ─── NUBE: HOGAR COMPARTIDO (Firebase) ────────────────────────────────────────
+// Cada familia es un "hogar" en Firestore: hogares/{hid}/{trips|profiles|alerts|shop}/{id}.
+// La app sigue trabajando con sus arrays locales; al guardar se sube solo lo que ha cambiado
+// y los cambios del otro móvil llegan en tiempo real. Sin conexión, Firestore guarda la cola
+// y la sube al volver la cobertura.
+var FB_CFG={apiKey:"AIzaSyBV60xQw6O-G2Bbw2d4d9RuJisVDMhJIYE",
+  // En Netlify el inicio de sesión pasa por /__/auth del propio dominio (proxy en netlify.toml):
+  // así funciona en Safari/iPhone, que bloquea el de firebaseapp.com.
+  authDomain:location.hostname==="gastos-supermercado.netlify.app"?location.hostname:"gastos-super.firebaseapp.com",
+  projectId:"gastos-super",storageBucket:"gastos-super.firebasestorage.app",messagingSenderId:"868627191132",appId:"1:868627191132:web:3ed7268dc51d3c5b719d99"};
+var CLOUD_K="gs_cloud_v1";
+var CCOLS={
+  profiles:{get:function(){return profiles},set:function(v){profiles=v},sk:"p"},
+  trips:{get:function(){return trips},set:function(v){trips=v.sort(function(a,b){return new Date(b.date)-new Date(a.date)})},sk:"t"},
+  alerts:{get:function(){return alerts},set:function(v){alerts=v},sk:"a"},
+  shop:{get:function(){return shopList},set:function(v){shopList=v},sk:"l"}
+};
+var cloud={ok:false,auth:null,db:null,user:null,hid:null,hogar:null,unsub:[],synced:{},online:navigator.onLine,open:false,rt:null};
+// JSON con claves ordenadas: Firestore devuelve los campos en otro orden y así no se re-sube lo igual
+function stableStr(x){if(Array.isArray(x))return"["+x.map(stableStr).join(",")+"]";if(x&&typeof x==="object")return"{"+Object.keys(x).sort().filter(function(k){return x[k]!==undefined}).map(function(k){return JSON.stringify(k)+":"+stableStr(x[k])}).join(",")+"}";return JSON.stringify(x===undefined?null:x)}
+function cleanDoc(x){return JSON.parse(JSON.stringify(x))}
+function cloudMeta(){return sjp(localStorage.getItem(CLOUD_K),{})}
+function cloudSetMeta(m){try{localStorage.setItem(CLOUD_K,JSON.stringify(m))}catch(e){}}
+function snapMap(arr){var m={};(arr||[]).forEach(function(x){if(x&&x.id)m[x.id]=stableStr(x)});return m}
+function cloudInit(){
+  if(!window.firebase||!firebase.initializeApp){renderCloud();return}   // sin internet la primera vez: modo local
+  try{
+    var app=firebase.apps.length?firebase.app():firebase.initializeApp(FB_CFG);
+    cloud.auth=app.auth();cloud.db=app.firestore();
+    var emu=/^(localhost|127\.0\.0\.1)$/.test(location.hostname)&&/[?&]emu=1/.test(location.search);
+    if(emu){cloud.auth.useEmulator("http://127.0.0.1:9099");cloud.db.useEmulator("127.0.0.1",8080)}
+    else cloud.db.enablePersistence({synchronizeTabs:true}).catch(function(){});
+    cloud.ok=true;
+    cloud.auth.getRedirectResult().catch(function(e){if(!/operation-not-supported|web-storage-unsupported/.test(e.code||""))cloudErr(e)});
+    cloud.auth.onAuthStateChanged(function(u){cloud.user=u;if(u)cloudConnect();else{cloudStop();cloud.hid=null;cloud.hogar=null;renderCloud()}});
+  }catch(e){console.error(e)}
+  window.addEventListener("online",function(){cloud.online=true;renderCloud()});
+  window.addEventListener("offline",function(){cloud.online=false;renderCloud()});
+  renderCloud()
+}
+function cloudErr(e){
+  console.error(e);var c=e&&e.code||"";
+  if(/popup-closed|cancelled-popup|user-cancelled/.test(c))return;
+  if(!navigator.onLine||c==="unavailable"){renderCloud("Sin conexión. Se conectará al volver la cobertura.");return}
+  alert("No se pudo conectar con la nube: "+(c||e.message||e)+"\n\nSi no hay cobertura, la app sigue funcionando y se sincroniza al volver.")
+}
+function cloudLogin(){
+  if(!cloud.ok){alert("No se ha podido cargar el módulo de la nube. Comprueba la conexión y recarga la app.");return}
+  var prov=new firebase.auth.GoogleAuthProvider();prov.setCustomParameters({prompt:"select_account"});
+  cloud.auth.signInWithPopup(prov).catch(function(e){
+    if(/popup-blocked|operation-not-supported|web-storage-unsupported/.test(e.code||""))return cloud.auth.signInWithRedirect(prov);
+    cloudErr(e)
+  })
+}
+function cloudSignOut(wipe){
+  cloudStop();var m=cloudMeta();delete m.hid;cloudSetMeta(m);cloud.hid=null;cloud.hogar=null;
+  var done=function(){if(wipe){[SK.p,SK.t,SK.a,SK.u,SK.l].forEach(function(k){try{localStorage.removeItem(k)}catch(e){}});location.reload()}else renderCloud()};
+  if(cloud.auth)cloud.auth.signOut().then(done,done);else done()
+}
+function cloudStop(){cloud.unsub.forEach(function(f){try{f()}catch(e){}});cloud.unsub=[]}
+function hogarRef(h){return cloud.db.collection("hogares").doc(h||cloud.hid)}
+// Tras entrar con Google: buscar mi hogar → o una invitación → o crear uno nuevo
+function cloudConnect(){
+  var u=cloud.user,email=(u.email||"").toLowerCase(),H=cloud.db.collection("hogares"),meta=cloudMeta();
+  // Ya conocido en este móvil: engancharse directamente (funciona también sin cobertura)
+  if(meta.hid&&meta.uid===u.uid){cloudAttach(meta.hid).catch(cloudErr);return}
+  renderCloud("Conectando…");
+  H.where("members","array-contains",u.uid).limit(1).get().then(function(q){
+    if(!q.empty)return q.docs[0].id;
+    return H.where("invites","array-contains",email).limit(1).get().then(function(q2){
+      if(!q2.empty&&cloudAskJoin(q2.docs[0]))return cloudJoin(q2.docs[0]);
+      var ref=H.doc(),people={};people[u.uid]={name:u.displayName||email,email:email};
+      return ref.set({name:"Casa de "+((u.displayName||email).split(" ")[0]),owner:u.uid,members:[u.uid],invites:[],people:people,createdAt:new Date().toISOString()}).then(function(){return ref.id})
+    })
+  }).then(function(hid){return cloudAttach(hid)}).catch(cloudErr)
+}
+function cloudAskJoin(d){
+  var hd=d.data(),who=(hd.people&&hd.people[hd.owner]&&hd.people[hd.owner].name)||"Alguien";
+  return confirm(who+" te ha invitado a «"+(hd.name||"su hogar")+"».\n\nAl unirte compartiréis la lista de la compra y los gastos. Lo que tengas en este móvil se añadirá al hogar.\n\n¿Unirte?")
+}
+function cloudJoin(d){
+  var u=cloud.user,email=(u.email||"").toLowerCase(),FV=firebase.firestore.FieldValue;
+  var upd={members:FV.arrayUnion(u.uid),invites:FV.arrayRemove(email)};
+  upd["people."+u.uid]={name:u.displayName||email,email:email};
+  return d.ref.update(upd).then(function(){return d.id})
+}
+// Si ya tengo hogar y alguien me invita a otro (p. ej. Vero entró antes de ser invitada):
+// preguntar y, si acepta, pasarse llevándose sus datos y salir del hogar anterior.
+function cloudWatchInvites(){
+  var email=(cloud.user.email||"").toLowerCase(),asked={};
+  cloud.unsub.push(cloud.db.collection("hogares").where("invites","array-contains",email).onSnapshot(function(q){
+    q.docs.forEach(function(d){
+      if(d.id===cloud.hid||asked[d.id])return;asked[d.id]=1;
+      if(!cloudAskJoin(d))return;
+      var old=cloud.hid,u=cloud.user;
+      cloudJoin(d).then(function(hid){
+        cloudStop();   // dejar de escuchar el hogar viejo antes de salir de él
+        var FV=firebase.firestore.FieldValue,upd={members:FV.arrayRemove(u.uid)};upd["people."+u.uid]=FV.delete();
+        return hogarRef(old).update(upd).catch(function(){}).then(function(){return cloudAttach(hid)})
+      }).catch(cloudErr)
+    })
+  },function(e){console.error(e)}))
+}
+// Engancha el hogar. La primera vez en este móvil fusiona lo local con la nube (sin duplicar);
+// después la nube manda (así no "resucita" lo que el otro borró).
+function cloudAttach(hid){
+  var meta=cloudMeta(),first=meta.hid!==hid;cloud.hid=hid;
+  var p=Promise.resolve(),added=0;
+  if(first){
+    p=Promise.all(Object.keys(CCOLS).map(function(n){return hogarRef().collection(n).get().then(function(q){return{n:n,docs:q.docs.map(function(d){return d.data()})}})})).then(function(res){
+      var remote={};res.forEach(function(r){remote[r.n]=r.docs});
+      // perfil vacío que se crea solo en un móvil nuevo: no subirlo si la nube ya tiene perfiles
+      if(remote.profiles.length)profiles=profiles.filter(function(pr){return trips.some(function(t){return t.pid===pr.id})});
+      Object.keys(CCOLS).forEach(function(n){
+        var c=CCOLS[n],ids={};remote[n].forEach(function(x){ids[x.id]=1});
+        var mine=c.get().filter(function(x){return x&&x.id&&!ids[x.id]});if(n==="trips")added=mine.length;
+        cloud.synced[n]=snapMap(remote[n]);c.set(remote[n].concat(mine))
+      });
+      Object.keys(CCOLS).forEach(function(n){cloudPush(n)});
+      meta.hid=hid;meta.uid=cloud.user.uid;cloudSetMeta(meta)
+    })
+  }else Object.keys(CCOLS).forEach(function(n){cloud.synced[n]=snapMap(CCOLS[n].get())});
+  return p.then(function(){
+    cloudStop();
+    cloud.unsub.push(hogarRef().onSnapshot(function(d){cloud.hogar=d.data()||null;renderCloud()},function(e){
+      // Ya no soy miembro (o el hogar se borró): olvidarlo y volver a buscar
+      console.error(e);if(e.code==="permission-denied"){var m=cloudMeta();delete m.hid;cloudSetMeta(m);cloudStop();cloud.hid=null;cloudConnect()}
+    }));
+    Object.keys(CCOLS).forEach(function(n){
+      cloud.unsub.push(hogarRef().collection(n).onSnapshot(function(q){
+        var arr=q.docs.map(function(d){return d.data()});CCOLS[n].set(arr);cloud.synced[n]=snapMap(arr);
+        try{localStorage.setItem(SK[CCOLS[n].sk],JSON.stringify(CCOLS[n].get()))}catch(e){}
+        cloudRefreshUI()
+      },function(e){console.error(e)}))
+    });
+    cloudWatchInvites();
+    if(first&&added)setTimeout(function(){alert("☁️ Conectado al hogar compartido.\nSe "+(added===1?"ha subido 1 compra":"han subido "+added+" compras")+" de este móvil.")},300);
+    renderCloud()
+  })
+}
+// Sube a la nube solo lo que ha cambiado desde la última sincronización
+function cloudPush(n){
+  if(!cloud.hid||!cloud.db||!cloud.synced[n])return;
+  var col=hogarRef().collection(n),prev=cloud.synced[n],cur={},ops=[];
+  CCOLS[n].get().forEach(function(x){if(!x||!x.id)return;var j=stableStr(x);cur[x.id]=j;if(prev[x.id]!==j)ops.push(["set",x])});
+  Object.keys(prev).forEach(function(id){if(!(id in cur))ops.push(["del",id])});
+  cloud.synced[n]=cur;
+  for(var i=0;i<ops.length;i+=400){
+    var b=cloud.db.batch();
+    ops.slice(i,i+400).forEach(function(o){if(o[0]==="set")b.set(col.doc(o[1].id),cleanDoc(o[1]));else b.delete(col.doc(o[1]))});
+    b.commit().catch(function(e){console.error("sync",e)})
+  }
+}
+// Los cambios del otro móvil llegan en ráfagas: repintar una vez
+function cloudRefreshUI(){
+  clearTimeout(cloud.rt);
+  cloud.rt=setTimeout(function(){
+    if(!profiles.length){profiles.push({id:uid(),name:"Mi perfil",createdAt:new Date().toISOString()});saveP()}
+    if(selP!==ALL_ID&&!profiles.some(function(p){return p.id===selP}))selP=profiles[0].id;
+    buildPS();refresh();renderShop()
+  },120)
+}
+function cloudInvite(){
+  var el=document.getElementById("cloudInvIn"),em=(el.value||"").trim().toLowerCase();
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)){alert("Escribe el correo de Google (Gmail) de la persona.");return}
+  hogarRef().update({invites:firebase.firestore.FieldValue.arrayUnion(em)}).then(function(){
+    el.value="";alert("✅ Invitación guardada para "+em+".\n\nQue abra la app en su móvil y pulse «Entrar con Google» con esa cuenta: se unirá a vuestro hogar.")
+  }).catch(cloudErr)
+}
+function cloudRename(){
+  var n=prompt("Nombre del hogar:",(cloud.hogar&&cloud.hogar.name)||"");if(!n||!n.trim())return;
+  hogarRef().update({name:n.trim().slice(0,40)}).catch(cloudErr)
+}
+function renderCloud(msg){
+  var box=document.getElementById("cloudBox");if(!box)return;
+  if(!cloud.ok){box.classList.add("hidden");return}
+  box.classList.remove("hidden");
+  if(!cloud.user){
+    box.innerHTML='<div class="cloud-row"><div class="grow">☁️ <b>Compartir con tu familia</b><br>Entra con Google para tener la lista y los gastos en todos vuestros móviles (iPhone y Android).</div><button class="gbtn" onclick="cloudLogin()"><span style="font-size:16px;font-weight:900;color:#4285f4">G</span> Entrar con Google</button></div>';return
+  }
+  if(!cloud.hid||msg){box.innerHTML='<div class="cloud-row">☁️ '+esc(msg||"Conectando…")+'</div>';return}
+  var h=cloud.hogar||{},ppl=h.people||{},names=(h.members||[]).map(function(m){return ppl[m]?ppl[m].name.split(" ")[0]:"?"});
+  var st=cloud.online?'<span class="dot"></span>Sincronizado':'<span class="dot off"></span>Sin conexión · se guardará al volver';
+  var more=cloud.open?'<div class="cloud-more">'+
+    '<div>👥 <b>Miembros:</b> '+(h.members||[]).map(function(m){return esc(ppl[m]?ppl[m].name+" ("+ppl[m].email+")":m)}).join(", ")+'</div>'+
+    ((h.invites||[]).length?'<div style="margin-top:4px">✉️ <b>Invitados pendientes:</b> '+h.invites.map(esc).join(", ")+'</div>':'')+
+    '<div style="margin-top:8px"><b>Invitar a alguien</b> (su correo de Google):</div>'+
+    '<div class="cloud-inv"><input type="email" id="cloudInvIn" placeholder="nombre@gmail.com" autocomplete="off"><button class="btn sm" onclick="cloudInvite()">Invitar</button></div>'+
+    '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn sec sm" onclick="cloudRename()">✏️ Renombrar hogar</button><button class="btn sec sm" onclick="cloudSignOut(false)">Cerrar sesión</button></div>'+
+    '<div class="info-text">Conectado como '+esc(cloud.user.email||"")+'</div></div>':'';
+  // Conservar lo que se esté escribiendo en "Invitar" (los cambios de la nube repintan el panel)
+  var inv=document.getElementById("cloudInvIn"),invV=inv?inv.value:"",invF=inv&&document.activeElement===inv;
+  box.innerHTML='<div class="cloud-row"><div class="grow">☁️ <b>'+esc(h.name||"Hogar")+'</b> · '+esc(names.length>1?names.slice(0,-1).join(", ")+" y "+names[names.length-1]:names.join(""))+'<br>'+st+'</div><button class="btn sec sm" onclick="cloud.open=!cloud.open;renderCloud()">'+(cloud.open?"Cerrar":"👥 Gestionar")+'</button></div>'+more;
+  inv=document.getElementById("cloudInvIn");if(inv){inv.value=invV;if(invF)inv.focus()}
+}
 // ─── RESET ────────────────────────────────────────────────────────────────────
 // Reset protegido: hay que escribir BORRAR (un toque sin querer ya no borra nada)
 function doReset(){
+  if(cloud.hid){
+    if(!confirm("Estás conectado al hogar compartido.\n\nEsto cierra tu sesión y borra los datos guardados en ESTE móvil. Los datos de la nube NO se borran: al volver a entrar con Google vuelven a aparecer.\n\n¿Continuar?"))return;
+    cloudSignOut(true);return
+  }
   var w=prompt("⚠️ Vas a borrar "+trips.length+" compras y "+profiles.length+" perfiles de este móvil. NO se puede deshacer.\n\nSi no tienes copia, cancela y pulsa antes 💾 Copia de seguridad.\n\nPara borrar escribe: BORRAR");
   if(w===null)return;
   if(w.trim().toUpperCase()!=="BORRAR"){alert("No se ha borrado nada.");return}
@@ -1223,7 +1438,7 @@ function setupServiceWorker(){
 }
 window.addEventListener("beforeinstallprompt",function(e){e.preventDefault();dP=e;document.getElementById("installBanner").classList.remove("hidden")});
 window.addEventListener("appinstalled",function(){dP=null;document.getElementById("installBanner").classList.add("hidden")});
-window.addEventListener("DOMContentLoaded",function(){setupInstallHints();setupServiceWorker();loadAll()});
+window.addEventListener("DOMContentLoaded",function(){setupInstallHints();setupServiceWorker();loadAll();cloudInit()});
 </script>
 </body>
 </html>

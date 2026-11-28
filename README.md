@@ -115,6 +115,7 @@ Netlify detecta el commit y actualiza la app. Arancha verá los cambios en su pr
 - ✅ Copia de seguridad completa (.json): perfiles, compras con todos sus productos y avisos. Al restaurar se fusiona sin borrar nada
 - ✅ Lista de la compra con casillas por categoría: tocar = comprado, «comprado hace poco» y «lo que más compráis» para volver a añadir con un toque
 - ✅ Al guardar un ticket, la app propone tachar de la lista lo que aparece en él (entiende abreviaturas tipo «CR.DENT», «PAPEL HIG.»)
+- ✅ Hogar compartido en la nube (Firebase): entrando con Google, la lista de la compra y los gastos se sincronizan en tiempo real entre todos los móviles de la familia (iPhone y Android). Se invita por correo de Google. Sin cobertura sigue funcionando y sincroniza al volver
 - ✅ Funciona offline (Service Worker)
 - ✅ Instalable como PWA en móvil y escritorio
 
@@ -123,10 +124,19 @@ Netlify detecta el commit y actualiza la app. Arancha verá los cambios en su pr
 ## 📋 Roadmap (próximas versiones)
 
 - [ ] Importar PDF / email de pedidos online
-- [ ] Lista de la compra compartida entre móviles (iPhone + Android)
 - [ ] Comparación de precios en tiempo real con supermercados
 - [ ] Notificaciones de alerta de precio
 
 ---
 
 Hecho con ❤️ por Alberto · Beta tester: Arancha
+
+---
+
+## ☁️ Hogar compartido (Firebase)
+
+- Proyecto Firebase: `gastos-super` · Firestore en `eur3` (Europa) · acceso con Google.
+- Datos: `hogares/{id}` (nombre, dueño, miembros, invitaciones) y dentro `trips`, `profiles`, `alerts`, `shop`.
+- Reglas de seguridad: [`firestore.rules`](firestore.rules). Se publican pegándolas en Firebase → Firestore Database → Reglas.
+- El inicio de sesión pasa por `/__/auth` del propio dominio de Netlify (proxy en `netlify.toml`), porque Safari bloquea el de `firebaseapp.com`.
+- Sin iniciar sesión la app funciona igual que antes, solo en el móvil.

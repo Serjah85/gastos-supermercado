@@ -8,7 +8,7 @@
 [[headers]]
   for = "/*"
   [headers.values]
-    X-Frame-Options        = "DENY"
+    X-Frame-Options        = "SAMEORIGIN"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy        = "strict-origin-when-cross-origin"
     Permissions-Policy     = "camera=(), microphone=(), geolocation=()"
@@ -39,6 +39,21 @@
     Cache-Control = "no-cache, no-store, must-revalidate"
 
 # ─── Redirects ────────────────────────────────────────────────────────────────
+# Inicio de sesión con Google: /__/auth y /__/firebase se sirven desde Firebase a través
+# de este mismo dominio. Safari (iPhone) bloquea el login si va a firebaseapp.com.
+# Tienen que ir ANTES del fallback.
+[[redirects]]
+  from   = "/__/auth/*"
+  to     = "https://gastos-super.firebaseapp.com/__/auth/:splat"
+  status = 200
+  force  = true
+
+[[redirects]]
+  from   = "/__/firebase/*"
+  to     = "https://gastos-super.firebaseapp.com/__/firebase/:splat"
+  status = 200
+  force  = true
+
 # SPA fallback: cualquier ruta desconocida → index.html
 [[redirects]]
   from   = "/*"
