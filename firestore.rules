@@ -1,0 +1,44 @@
+rules_version = '2';
+// Reglas de seguridad de Firestore — Gastos Supermercado
+// Cada familia es un "hogar". Solo sus miembros leen y escriben sus datos.
+// Se pegan en Firebase → Firestore Database → Reglas → Publicar.
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function myEmail() { return request.auth.token.email.lower(); }
+    function verified() { return request.auth.token.email_verified == true; }
+    function isMember(h) {
+      return signedIn() && request.auth.uid in get(/databases/$(db)/documents/hogares/$(h)).data.members;
+    }
+
+    match /hogares/{h} {
+      // Leer: miembros, o alguien invitado (para poder ver la invitación)
+      allow read: if signedIn() && (request.auth.uid in resource.data.members
+                    || (verified() && myEmail() in resource.data.invites));
+
+      // Crear: solo un hogar en el que yo soy el dueño y único miembro
+      allow create: if signedIn()
+                    && request.resource.data.owner == request.auth.uid
+                    && request.resource.data.members == [request.auth.uid];
+
+      // Actualizar:
+      //  a) un miembro: nombre, invitaciones, etc. (el dueño no se puede cambiar)
+      //  b) un invitado: solo unirse a sí mismo y borrar su invitación
+      allow update: if signedIn() && request.resource.data.owner == resource.data.owner && (
+          request.auth.uid in resource.data.members
+          || (verified() && myEmail() in resource.data.invites
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'invites', 'people'])
+              && request.resource.data.members.toSet() == resource.data.members.toSet().union([request.auth.uid].toSet())
+              && request.resource.data.invites.toSet() == resource.data.invites.toSet().difference([myEmail()].toSet())
+              && request.resource.data.get('people', {}).diff(resource.data.get('people', {})).affectedKeys().hasOnly([request.auth.uid]))
+        );
+
+      allow delete: if signedIn() && resource.data.owner == request.auth.uid;
+
+      // Datos del hogar: compras, perfiles, avisos y lista de la compra
+      match /{col}/{doc} {
+        allow read, write: if col in ['trips', 'profiles', 'alerts', 'shop'] && isMember(h);
+      }
+    }
+  }
+}

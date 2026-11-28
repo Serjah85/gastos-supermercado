@@ -4,7 +4,7 @@
  * Incrementa CACHE_VERSION para forzar actualización en todos los dispositivos.
  */
 
-const CACHE_VERSION  = "v1.3.1";
+const CACHE_VERSION  = "v1.4.0";
 const CACHE_NAME     = `gastos-super-${CACHE_VERSION}`;
 const CACHE_CDN      = `gastos-super-cdn-${CACHE_VERSION}`;
 
@@ -19,7 +19,10 @@ const LOCAL_ASSETS = [
 
 // Assets de CDN — cacheados en primera visita
 const CDN_ASSETS = [
-  "https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"
+  "https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js",
+  "https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js",
+  "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js",
+  "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"
 ];
 
 // ─── INSTALL ─────────────────────────────────────────────────────────────────
@@ -54,6 +57,11 @@ self.addEventListener("fetch", event => {
 
   // Ignora peticiones que no son GET
   if (request.method !== "GET") return;
+
+  // Login de Firebase (/__/auth, /__/firebase): siempre red, nunca caché ni index.html
+  if (url.origin === location.origin && url.pathname.startsWith("/__/")) return;
+  // Conexiones de Firebase en tiempo real: que las gestione el propio SDK
+  if (url.hostname.endsWith("googleapis.com")) return;
 
   // CDN assets → Cache First (rara vez cambian)
   if (CDN_ASSETS.includes(request.url)) {
