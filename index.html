@@ -289,7 +289,7 @@
         <button class="btn" type="submit">➕</button>
       </form>
       <datalist id="shopSug"></datalist>
-      <div class="info-text">Toca un producto cuando lo metas en el carro. Al guardar un ticket, la app te propone tachar lo que hayas comprado.</div>
+      <div class="info-text">Toca un producto cuando lo metas en el carro. Si se te olvida, al guardar el ticket se tacha solo lo que hayas comprado.</div>
       <div class="shop-h">Para comprar <small id="shopCount"></small></div>
       <div id="shopTodo" class="shop-grid"></div>
       <div class="shop-h">Comprado hace poco <small>toca para volver a añadir</small></div>
@@ -320,12 +320,11 @@
 
 <div id="shopModal" class="modal-bg hidden">
   <div class="modal-box">
-    <h3>🛒 ¿Lo tachamos de la lista?</h3>
-    <p>Marcado lo que aparece en el ticket. Revisa y añade lo que falte.</p>
+    <h3 id="shopMTitle">Compra guardada ✅</h3>
+    <p>🛒 <strong>Tachado de tu lista</strong> lo que venía en el ticket. Si algo no lo compraste, desmárcalo. Si compraste algo más, márcalo.</p>
     <div class="mlist" id="shopMList"></div>
     <div class="modal-act">
-      <button class="btn sec" onclick="closeShopModal()">Ahora no</button>
-      <button class="btn" onclick="applyShopModal()">✔️ Tachar</button>
+      <button class="btn" onclick="applyShopModal()">👍 Vale</button>
     </div>
   </div>
 </div>
@@ -531,7 +530,8 @@ function saveTripForm(ev){
   var trip={id:editTId||uid(),pid:selP,date:date,super:sup,notes:notes,items:items,quick:quick,ov:ov,method:"manual",createdAt:new Date().toISOString()};
   if(editTId){var idx=trips.findIndex(function(t){return t.id===editTId});if(idx>=0)trips[idx]=trip;editTId=null}else{trips.push(trip)}
   trips.sort(function(a,b){return new Date(b.date)-new Date(a.date)});
-  saveT();checkAlerts(trip);refresh();resetForm();alert("Compra guardada ✅  Total: "+cur(tTotal(trip)));offerShopMatch(trip)
+  saveT();checkAlerts(trip);refresh();resetForm();
+  if(!autoShopMatch(trip))alert("Compra guardada ✅  Total: "+cur(tTotal(trip)))
 }
 function resetForm(){document.getElementById("tripForm").reset();document.getElementById("tDate").valueAsDate=new Date();document.getElementById("detMode").checked=false;document.getElementById("qMode").classList.remove("hidden");document.getElementById("dMode").classList.add("hidden");curItems=[];editIIdx=null;renderIList();updTot();document.getElementById("submitBtn").textContent="🛒 Guardar compra";document.getElementById("cancelBtn").style.display="none";editTId=null}
 function cancelEdit(){resetForm()}
@@ -766,19 +766,27 @@ function shopMatches(listName,listCat,itName,itCat){
   // Alguna palabra + misma categoría, solo si el ticket viene abreviado ("pasta de dientes" ↔ "CR.DENT")
   return hit>0&&listCat&&listCat!=="otros"&&listCat===itCat&&/\b[a-z]{2,6}\./i.test(itName)
 }
-function offerShopMatch(trip){
-  var todo=shopTodo();if(!todo.length||!(trip.items||[]).length)return;
+// Al guardar un ticket, tacha SOLO de la lista lo que aparece en él (por si se te olvidó tachar en el súper)
+// y enseña lo tachado para poder corregirlo. Devuelve true si ha tachado algo.
+function autoShopMatch(trip){
+  var todo=shopTodo();if(!todo.length||!(trip.items||[]).length)return false;
+  var now=new Date().toISOString();
   var rows=todo.map(function(x){var m=null;trip.items.some(function(it){if(shopMatches(x.name,x.cat,it.name,it.cat)){m=it;return true}});return{x:x,m:m}});
-  if(!rows.some(function(r){return r.m}))return;
+  if(!rows.some(function(r){return r.m}))return false;
+  rows.forEach(function(r){if(r.m){r.x.done=true;r.x.doneAt=now}});
+  saveL();renderShop();
   rows.sort(function(a,b){return(b.m?1:0)-(a.m?1:0)});
-  document.getElementById("shopMList").innerHTML=rows.map(function(r){return'<label class="mrow"><input type="checkbox" value="'+esc(r.x.id)+'"'+(r.m?" checked":"")+'><span>'+(CATS[r.x.cat]||CATS.otros).icon+" "+esc(r.x.name)+(r.m?'<small>en el ticket: '+esc(r.m.name)+'</small>':'')+'</span></label>'}).join("");
-  document.getElementById("shopModal").classList.remove("hidden")
+  document.getElementById("shopMTitle").textContent="Compra guardada ✅  "+cur(tTotal(trip));
+  document.getElementById("shopMList").innerHTML=rows.map(function(r){return'<label class="mrow"><input type="checkbox" value="'+esc(r.x.id)+'"'+(r.m?" checked":"")+'><span>'+(CATS[r.x.cat]||CATS.otros).icon+" "+esc(r.x.name)+(r.m?'<small>en el ticket: '+esc(r.m.name)+'</small>':'<small>sigue en la lista</small>')+'</span></label>'}).join("");
+  document.getElementById("shopModal").classList.remove("hidden");
+  return true
 }
-function closeShopModal(){document.getElementById("shopModal").classList.add("hidden")}
+// Aplica lo que quede marcado/desmarcado en el aviso
 function applyShopModal(){
-  var now=new Date().toISOString(),n=0;
-  document.querySelectorAll("#shopMList input:checked").forEach(function(cb){var x=shopList.find(function(i){return i.id===cb.value});if(x&&!x.done){x.done=true;x.doneAt=now;n++}});
-  saveL();closeShopModal();renderShop()
+  var now=new Date().toISOString();
+  document.querySelectorAll("#shopMList input").forEach(function(cb){var x=shopList.find(function(i){return i.id===cb.value});if(!x)return;
+    if(cb.checked&&!x.done){x.done=true;x.doneAt=now}else if(!cb.checked&&x.done){x.done=false;x.doneAt=null}});
+  saveL();document.getElementById("shopModal").classList.add("hidden");renderShop()
 }
 // ─── RESET ────────────────────────────────────────────────────────────────────
 // Reset protegido: hay que escribir BORRAR (un toque sin querer ya no borra nada)
