@@ -1063,18 +1063,21 @@ async function handlePDF(file){
     var page=await pdf.getPage(pg);
     var tc=await page.getTextContent();
     var raw=tc.items.map(function(i){return i.str}).join("").trim();
+    // Las páginas casi vacías (p. ej. la última en blanco de Uber Eats) se saltan
     if(raw.length>15){
       setOCR("Extrayendo texto (pág. "+pg+"/"+pdf.numPages+")…",30+Math.round((pg/pdf.numPages)*40));
       fullText+=reconstructLines(tc.items)+"\n"
-    } else {
-      // Image-based PDF page — render to canvas then OCR
-      setOCR("PDF de imagen, aplicando OCR (pág. "+pg+")…",30);
-      var vp=page.getViewport({scale:2.0});
-      var cv=document.createElement("canvas");cv.width=vp.width;cv.height=vp.height;
-      await page.render({canvasContext:cv.getContext("2d"),viewport:vp}).promise;
-      var blob=await new Promise(function(res){cv.toBlob(res,"image/png")});
-      await runOCR(blob);return
     }
+  }
+  if(!fullText.trim()){
+    // PDF de imagen (ticket escaneado): renderizar la 1ª página y aplicar OCR
+    setOCR("PDF de imagen, aplicando OCR…",30);
+    var p1=await pdf.getPage(1);
+    var vp=p1.getViewport({scale:2.0});
+    var cv=document.createElement("canvas");cv.width=vp.width;cv.height=vp.height;
+    await p1.render({canvasContext:cv.getContext("2d"),viewport:vp}).promise;
+    var blob=await new Promise(function(res){cv.toBlob(res,"image/png")});
+    await runOCR(blob);return
   }
   setOCR("Analizando…",78);
   if(fullText.trim()){
@@ -1186,6 +1189,13 @@ function parseRec(raw){
     ["coviran",/covir[aá]n/i],["condis",/\bcondis\b/i],["caprabo",/caprabo/i],["bonpreu",/bon\s?preu|esclat/i],["spar",/\bspar\b/i],["masymas",/mas\s?y\s?mas|masymas/i],["hiperdino",/hiperdino/i],
     ["familycash",/family\s?cash/i],["supeco",/supeco/i],["costco",/costco/i],["makro",/\bmakro\b/i],["amazon",/amazon/i]];
   var sup="other";for(var si=0;si<supPats.length;si++){if(supPats[si][1].test(t)){sup=supPats[si][0];break}}
+  // Recibo de Uber Eats (compra a domicilio de DIA, BM…): formato propio
+  if(/Subtotal del art[ií]culo/i.test(t)&&/recibo de|Uber/i.test(t)){
+    var ueStore=(t.match(/recibo de\s+([^\n(]+)/i)||[])[1]||"";
+    var ueSup=/^\s*bm\b/i.test(ueStore)?"bm":"other";
+    if(ueSup==="other")for(var ui=0;ui<supPats.length;ui++){if(supPats[ui][1].test(ueStore)){ueSup=supPats[ui][0];break}}
+    return parseUberEats(t,date,ueSup)
+  }
   var total=null;
   // Candidatos a total, por prioridad. Entre etiqueta y número se admite cualquier relleno
   // (puntos, rayas, "(€)"...) porque el OCR convierte los puntos guía en "———"
@@ -1320,6 +1330,46 @@ function parseRec(raw){
   } else if(items.length&&discSum>0&&expected>0){total=expected}
   return{date:date,super:sup,total:total,items:items,discounts:discounts}
 }
+// Recibo PDF de Uber Eats. Líneas de producto: "<cantidad> <nombre> <importe de la línea> €".
+// El cargo real ("Total") incluye envío, tasas, bolsa y promos: esa diferencia con el
+// "Subtotal del artículo" se añade como un producto aparte para que la compra cuadre con lo pagado.
+function parseUberEats(t,date,sup){
+  function num(v){return parseFloat(String(v||"").replace(",","."))}
+  var lines=t.split("\n").map(function(l){return l.replace(/\s+/g," ").trim()}).filter(Boolean);
+  var mT=t.match(/^\s*Total\s+(\d+[.,]\d{2})\s*EUR/im),mS=t.match(/Subtotal del art[ií]culo\s+(\d+[.,]\d{2})/i);
+  var total=mT?num(mT[1]):null,subtotal=mS?num(mS[1]):null;
+  var items=[],inItems=false,pending=null;
+  var rItem=/^(\d+(?:[.,]\d+)?)\s*(kg|g|ud|uds)?\s+(\S.*?)\s+(\d+[.,]\d{2})\s*EUR$/i;
+  var rPrice=/^(.*?)\s*(\d+[.,]\d{2})\s*EUR$/i;
+  function add(qty,unit,name,tot){
+    name=name.replace(/\s+/g," ").trim();
+    if(!/[a-z]/i.test(name)||!(qty>0)||!(tot>0)||tot>500)return;
+    var u=/kg/i.test(unit||"")?"kg":/^g$/i.test(unit||"")?"g":"ud";
+    items.push({name:name,qty:qty,unit:u,ppu:parseFloat((tot/qty).toFixed(3)),tot:parseFloat(tot.toFixed(2))})
+  }
+  for(var i=0;i<lines.length;i++){
+    var l=lines[i];
+    if(/^Subtotal del art/i.test(l))break;
+    if(!inItems){if(/^Total\s+\d/i.test(l))inItems=true;continue}
+    if(/Se han aplicado|ahorros|^\d+[.,]\d{2}\s*EUR$/i.test(l)){pending=null;continue}
+    var m=rItem.exec(l);
+    if(m){
+      if(pending){add(pending.q,pending.u,pending.n+" "+m[0].replace(/^\S+\s+/,"").replace(rPrice,"$1"),num(m[4]));pending=null;continue}
+      add(num(m[1]),m[2],m[3],num(m[4]));continue
+    }
+    // Nombre largo partido en dos líneas: "2 Galletas …" / "… 400 G 2,74 €"
+    var q=/^(\d+(?:[.,]\d+)?)\s*(kg|g|ud|uds)?\s+(\D.*)$/i.exec(l);
+    if(q&&!rPrice.test(l)){pending={q:num(q[1]),u:q[2],n:q[3]};continue}
+    var pm=rPrice.exec(l);
+    if(pending&&pm){add(pending.q,pending.u,pending.n+" "+pm[1],num(pm[2]));pending=null;continue}
+    if(pending&&!pm)pending.n+=" "+l
+  }
+  if(total==null)total=subtotal;
+  var base=subtotal!=null?subtotal:items.reduce(function(s,it){return s+it.tot},0);
+  var fees=total!=null?Math.round((total-base)*100)/100:0;
+  if(fees>0.004)items.push({name:"Gastos Uber Eats (envío, tasas y bolsa − promos)",qty:1,unit:"ud",ppu:fees,tot:fees});
+  return{date:date,super:sup,total:total,items:items,discounts:[]}
+}
 function normUnit(u){
   var map={kg:"kg",kilo:"kg",kilos:"kg",g:"g",gr:"g",gramo:"g",gramos:"g",l:"L",ltr:"L",litro:"L",litros:"L",cl:"L",ml:"ml",ud:"ud",uds:"ud",u:"ud",unidad:"ud",unidades:"ud",pack:"pack",bote:"bote"};
   return map[(u||"").toLowerCase().replace(/\.$/,"")]||"ud"
@@ -1331,7 +1381,7 @@ var CAT_RULES=[
   ["limpieza",/detergente|lavavajillas|suavizante|lejia|friegasuelos|limpia|fregona|bayeta|estropajo|papel (de )?cocina|rollo cocina|servilleta|bolsas? (de )?basura|ambientador|insecticida|quitagrasas|amoniaco|quitamanchas/],
   ["higiene",/jabon|\bgel\b|champu|acondicionador|desodorante|pasta (de )?dientes|dentifrico|dental|\bcr\.? ?dent|cepillo|cuchilla|maquinilla|compresa|tampon|panal|toallita|papel higienico|colonia|algodon|bastoncillo|enjuague|colutorio|crema (corporal|facial|de manos)|protector solar|espuma (de )?afeitar/],
   ["bebidas",/\bagua\b|cerveza|\bvino\b|refresco|\bcola\b|zumo|gaseosa|tonica|bebida|sidra|licor|whisky|\bron\b|ginebra|nestea|aquarius|fanta|sprite|isotonic|\bcava\b|vermut|tinto de verano/],
-  ["despensa",/tomate (frito|triturado|natural)|\bpasta\b|espagueti|macarron|tallarin|fideo|arroz|aceite|vinagre|\bsal\b|azucar|harina|garbanzo|lenteja|alubia|\batun\b|sardina|conserva|caldo|\bsopa\b|\bcafe\b|\bte\b|infusion|cacao|colacao|galleta|cereal|chocolate|bombon|praline|turron|mermelada|\bmiel\b|mayonesa|ketchup|salsa|especia|pimienta|oregano|patatas fritas|snack|frutos secos|almendra|\bnuez|pipas|aceituna|levadura|gazpacho/],
+  ["despensa",/tomate (frito|triturado|natural)|masa (fina|para pizza|de pizza|quebrada|brisa)|hojaldre|\bpasta\b|espagueti|macarron|tallarin|fideo|arroz|aceite|vinagre|\bsal\b|azucar|harina|garbanzo|lenteja|alubia|\batun\b|sardina|conserva|caldo|\bsopa\b|\bcafe\b|\bte\b|infusion|cacao|colacao|galleta|cereal|chocolate|bombon|praline|turron|mermelada|\bmiel\b|mayonesa|ketchup|salsa|especia|pimienta|oregano|patatas fritas|snack|frutos secos|almendra|\bnuez|pipas|aceituna|levadura|gazpacho/],
   ["pescado",/merluza|salmon|bacalao|dorada|lubina|gamba|langostino|mejillon|calamar|sepia|pulpo|boqueron|\brape\b|pescado|surimi|trucha|lenguado|almeja|berberecho|emperador|caballa/],
   ["carne",/pollo|pechuga|ternera|cerdo|\blomo\b|chuleta|filete|hamburguesa|salchicha|hot ?dog|frankfurt|carne|picada|jamon|chorizo|salchichon|\bfuet\b|bacon|beicon|panceta|\bpavo\b|cordero|costilla|albondiga|embutido|mortadela|lacon|morcilla|solomillo|muslo|alita|contramuslo|secreto|presa iberica/],
   ["lacteos",/leche|yogur|queso|mantequilla|\bnata\b|natillas|\bflan\b|kefir|cuajada|requeson|huevo|batido/],
