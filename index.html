@@ -1365,10 +1365,24 @@ function parseUberEats(t,date,sup){
     if(pending&&!pm)pending.n+=" "+l
   }
   if(total==null)total=subtotal;
-  var base=subtotal!=null?subtotal:items.reduce(function(s,it){return s+it.tot},0);
-  var fees=total!=null?Math.round((total-base)*100)/100:0;
-  if(fees>0.004)items.push({name:"Gastos Uber Eats (envío, tasas y bolsa − promos)",qty:1,unit:"ud",ppu:fees,tot:fees});
-  return{date:date,super:sup,total:total,items:items,discounts:[]}
+  // Desglose tras el subtotal (hasta "Pagos"): cada cargo como línea propia, cada promo como descuento
+  var discounts=[],started=false,feeSum=0,discSum=0;
+  for(var j=0;j<lines.length;j++){
+    var fl=lines[j];
+    if(!started){if(/^Subtotal del art/i.test(fl))started=true;continue}
+    if(/^Pagos\b|^Detalles del pedido/i.test(fl))break;
+    var fm=/^(.*[a-z].*?)\s+(-?\d+[.,]\d{2})\s*EUR$/i.exec(fl);
+    if(!fm)continue;
+    var fv=num(fm[2]),fn=fm[1].trim();
+    if(fv>0){items.push({name:"Uber Eats · "+fn,qty:1,unit:"ud",ppu:fv,tot:fv});feeSum+=fv}
+    else if(fv<0){discounts.push({name:fn,amount:-fv});discSum-=fv}
+  }
+  // Si el desglose no cuadra (formato nuevo), lo que falte va en una línea de ajuste
+  var base=(subtotal!=null?subtotal:items.reduce(function(s,it){return s+it.tot},0))+feeSum-discSum;
+  var rest=total!=null?Math.round((total-base)*100)/100:0;
+  if(rest>0.004)items.push({name:"Uber Eats · otros cargos",qty:1,unit:"ud",ppu:rest,tot:rest});
+  else if(rest<-0.004)discounts.push({name:"Uber Eats · otros descuentos",amount:-rest});
+  return{date:date,super:sup,total:total,items:items,discounts:discounts}
 }
 function normUnit(u){
   var map={kg:"kg",kilo:"kg",kilos:"kg",g:"g",gr:"g",gramo:"g",gramos:"g",l:"L",ltr:"L",litro:"L",litros:"L",cl:"L",ml:"ml",ud:"ud",uds:"ud",u:"ud",unidad:"ud",unidades:"ud",pack:"pack",bote:"bote"};
