@@ -104,6 +104,7 @@ Netlify detecta el commit y actualiza la app. Arancha verá los cambios en su pr
 - ✅ Múltiples perfiles de usuario
 - ✅ Registro rápido (solo total) o detallado (producto a producto)
 - ✅ OCR de ticket: foto, captura o PDF (DIA, Carrefour, Mercadona). Detecta productos, total y promociones
+- ✅ Recibos PDF de **Uber Eats** (DIA, BM…): productos con cantidad, y envío/tasas/promos como una línea aparte para que cuadre con lo cobrado
 - ✅ 12 categorías: Fruta, Verdura, Carne, Pescado, Lácteos, Panadería, Bebidas, Limpieza, Higiene, Congelados, Despensa, Otros
 - ✅ Categoría automática: recuerda la que diste antes a cada producto; si no, la deduce por palabras clave o por el tipo de tienda
 - ✅ 28 supermercados (Mercadona, Carrefour, DIA, Lidl, Aldi, Alcampo, Eroski, Consum, Ahorramas, El Corte Inglés, Hipercor, BM, Lupa, Gadis, Froiz, Covirán, Condis, Caprabo, Bonpreu, Spar, Masymas, HiperDino, Supeco, Costco, Makro…)
